@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Flood Map - Admin Dashboard</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f6f9;
+        }
+
+        .admin-container {
+            display: grid;
+            grid-template-columns: 480px 1fr;
+            height: 100%;
+        }
+
+        .sidebar {
+            background-color: #ffffff;
+            box-shadow: 2px 0 10px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            z-index: 1010;
+        }
+
+        .sidebar-header {
+            padding: 20px;
+            background-color: #1b1361;
+            color: white;
+        }
+
+        .sidebar-header h1 {
+            margin: 0;
+            font-size: 20px;
+        }
+
+        .report-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 15px;
+        }
+
+        .report-card {
+            background: #fff;
+            border: 1px solid #e0e0e0;
+            border-radius: 10px;
+            padding: 15px;
+            margin-bottom: 15px;
+            transition: all 0.2s ease;
+            position: relative;
+        }
+
+        .report-card:hover {
+            box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+            border-color: #b5b5b5;
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+
+        .badge {
+            padding: 5px 10px;
+            border-radius: 20px;
+            font-size: 11px;
+            font-weight: bold;
+            color: white;
+        }
+
+        .badge-Flood { background-color: #dc3545; }
+        .badge-Drain { background-color: #fd7e14; }
+        .badge-Car { background-color: #0d6efd; }
+        .badge-HouseDamage { background-color: #6f42c1; }
+
+        .status-badge {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 5px;
+            font-size: 12px;
+            font-weight: bold;
+            margin-top: 8px;
+        }
+        .status-pending {
+            background-color: #fff3cd;
+            color: #856404;
+            border: 1px solid #ffeeba;
+        }
+        .status-success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .vote-count {
+            font-size: 13px;
+            color: #666;
+        }
+
+        .card-body {
+            font-size: 14px;
+            color: #333;
+            margin-bottom: 12px;
+            line-height: 1.4;
+        }
+
+        .card-actions {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+
+        button {
+            padding: 6px 10px;
+            border-radius: 5px;
+            border: none;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+
+        .btn-logout {
+            background-color: #dc3545;
+            color: white;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 4px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .btn-logout:hover {
+            background-color: #bd2130;
+        }
+
+        .btn-view { background-color: #e2e8f0; color: #333; }
+        .btn-view:hover { background-color: #cbd5e1; }
+
+        .btn-status { background-color: #e0f2fe; color: #0369a1; }
+        .btn-status:hover { background-color: #bae6fd; }
+
+        .btn-delete { background-color: #fee2e2; color: #dc3545; margin-left: auto; }
+        .btn-delete:hover { background-color: #fecaca; }
+
+        #map { width: 100%; height: 100%; }
+
+        .custom-marker {
+            font-size: 32px;
+            animation: float 2s ease-in-out infinite;
+        }
+
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-5px); }
+            100% { transform: translateY(0px); }
+        }
+
+        /* -----------------------------
+           POPUP UI STYLES
+        ----------------------------- */
+        .toast-container {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-20px);
+            z-index: 9999;
+            background: rgba(0, 0, 0, 0.85);
+            color: #fff;
+            padding: 12px 24px;
+            border-radius: 50px;
+            font-size: 14px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+            opacity: 0;
+            transition: transform 0.3s ease, opacity 0.3s ease;
+            pointer-events: none;
+        }
+        .toast-container.show {
+            transform: translateX(-50%) translateY(0);
+            opacity: 1;
+        }
+
+        .custom-modal {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5);
+            z-index: 10000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease;
+        }
+        .custom-modal.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .modal-content {
+            background: white;
+            padding: 20px;
+            border-radius: 12px;
+            width: 320px;
+            text-align: center;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+        }
+        .modal-buttons {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 15px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="toast" class="toast-container"></div>
+    
+    <div id="confirmModal" class="custom-modal">
+        <div class="modal-content">
+            <p id="modalMessage" style="margin: 0; font-size: 15px; font-weight: 500;"></p>
+            <div class="modal-buttons">
+                <button id="modalCancelBtn" style="background: #e2e8f0; color: #333;">ยกเลิก</button>
+                <button id="modalConfirmBtn" style="background: #dc3545; color: white;">ยืนยัน</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="admin-container">
+        <div class="sidebar">
+            <div class="sidebar-header">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <h1>ระบบผู้ดูแลระบบ</h1>
+                    <button id="logoutBtn" class="btn-logout">ออกจากการทำงาน 🚪</button>
+                </div>
+                <p style="margin: 5px 0 0 0; font-size: 12px; opacity: 0.8;">อัปเดตสถานะการซ่อมแซมและลบจุดรายงาน</p>
+            </div>
+            
+            <div class="report-list" id="reportList">
+                <div style="text-align: center; color: #888; padding-top: 20px;">กำลังโหลดข้อมูล...</div>
+            </div>
+        </div>
+
+        <div id="map"></div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+
+    <script>
+        const EventNames = {
+            Flood: "🚨 บริเวณนี้น้ำท่วม!",
+            Drain: "🕳️ บริเวณนี้ท่ออุดตัน!",
+            Car: "🚗 บริเวณนี้รถเสีย!",
+            HouseDamage: "🏡 บ้านได้รับความเสียหายหลังจากกระแสน้ำลด"
+        };
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyBvRKHtV6f5AYwAHqy-C3K2DUx6QJpLEdc",
+            authDomain: "bangkokflood.firebaseapp.com",
+            databaseURL: "https://bangkokflood-default-rtdb.asia-southeast1.firebasedatabase.app/",
+            projectId: "bangkokflood",
+            storageBucket: "bangkokflood.firebasestorage.app",
+            messagingSenderId: "232896302133",
+            appId: "1:232896302133:web:c1529e7c0b946e1495b57c"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+        const auth = firebase.auth();
+
+        auth.signInAnonymously().catch(error => console.error(error));
+
+        /* -----------------------------
+           UI NOTIFICATION UTILITIES
+        ----------------------------- */
+        function showToast(message) {
+            const toast = document.getElementById("toast");
+            toast.innerText = message;
+            toast.classList.add("show");
+            setTimeout(() => { toast.classList.remove("show"); }, 3000);
+        }
+
+        function showConfirmModal(message, onConfirm) {
+            const modal = document.getElementById("confirmModal");
+            const msgEl = document.getElementById("modalMessage");
+            const confirmBtn = document.getElementById("modalConfirmBtn");
+            const cancelBtn = document.getElementById("modalCancelBtn");
+
+            msgEl.innerText = message;
+            modal.classList.add("show");
+
+            const cleanUp = () => {
+                modal.classList.remove("show");
+                confirmBtn.onclick = null;
+                cancelBtn.onclick = null;
+            };
+
+            confirmBtn.onclick = () => { onConfirm(); cleanUp(); };
+            cancelBtn.onclick = cleanUp;
+        }
+
+        const logoutBtn = document.getElementById("logoutBtn");
+        logoutBtn.addEventListener("click", () => {
+            showConfirmModal("คุณต้องการออกจากระบบใช่หรือไม่?", () => {
+                auth.signOut().then(() => { window.location.href = "index.html"; })
+                .catch((error) => { showToast("❌ เกิดข้อผิดพลาดในการออกจากระบบ"); });
+            });
+        });
+
+        auth.onAuthStateChanged((user) => {
+            if (!user) { window.location.href = "index.html"; }
+        });
+
+        /* -----------------------------
+           LEAFLET SETUP & HELPERS
+        ----------------------------- */
+        const map = L.map('map').setView([13.7563, 100.5018], 13);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+        const markers = {}; 
+        const circles = {}; // คลังสำหรับเก็บ Object วงกลมสีจาง
+
+        function getEmoji(type) {
+            switch (type) {
+                case "Flood": return "🚨";
+                case "Drain": return "🕳️";
+                case "Car": return "🚗";
+                case "HouseDamage": return "🏡";
+                default: return "📍";
+            }
+        }
+
+        // ฟังก์ชันช่วยเลือกสีวงกลมให้เข้ากับประเภทเหตุการณ์
+        function getCircleColor(type) {
+            switch (type) {
+                case "Flood": return "#dc3545";
+                case "Drain": return "#fd7e14";
+                case "Car": return "#0d6efd";
+                case "HouseDamage": return "#6f42c1";
+                default: return "#1b1361";
+            }
+        }
+
+        /* -----------------------------
+           ADMIN ACTIONS
+        ----------------------------- */
+        window.toggleStatus = function(id, currentStatus) {
+            const nextStatus = (currentStatus === "success") ? "pending" : "success";
+            db.ref(`Markers/${id}`).update({ status: nextStatus })
+            .then(() => { showToast("🔄 อัปเดตสถานะจุดแจ้งเตือนแล้ว"); })
+            .catch((err) => { showToast("❌ เกิดข้อผิดพลาด: " + err.message); });
+        }
+
+        window.deleteMarker = function(id) {
+            showConfirmModal("คุณแน่ใจหรือไม่ที่จะลบจุดรายงานนี้ออกจากระบบ?", () => {
+                db.ref(`Markers/${id}`).remove();
+                db.ref(`Votes/${id}`).remove();
+                showToast("🗑️ ลบข้อมูลออกจากระบบสำเร็จแล้ว");
+            });
+        }
+
+        window.focusOnMap = function(lat, lng, id) {
+            map.setView([lat, lng], 17);
+            if (markers[id]) { markers[id].openPopup(); }
+        }
+
+        /* -----------------------------
+           REALTIME DATA SYNC
+        ----------------------------- */
+        const reportListDiv = document.getElementById("reportList");
+
+        db.ref("Markers").on("value", (snapshot) => {
+            reportListDiv.innerHTML = "";
+            
+            // ล้างจุดมาร์กและวงกลมเก่าออกก่อนเรนเดอร์ใหม่
+            for (let id in markers) { map.removeLayer(markers[id]); delete markers[id]; }
+            for (let id in circles) { map.removeLayer(circles[id]); delete circles[id]; }
+
+            if (!snapshot.exists()) {
+                reportListDiv.innerHTML = `<div style="text-align: center; color: #888; padding-top: 20px;">ไม่มีข้อมูลการรายงานในขณะนี้</div>`;
+                return;
+            }
+
+            snapshot.forEach((childSnapshot) => {
+                const id = childSnapshot.key;
+                const data = childSnapshot.val();
+                const currentStatus = data.status || "pending"; 
+                
+                let statusText = "⏳ ยังไม่ได้รับการซ่อมแซม";
+                let statusClass = "status-pending";
+                let btnStatusText = "✅ ซ่อมแซมเรียบร้อยแล้ว";
+
+                if (currentStatus === "success") {
+                    statusText = "🎉 ซ่อมแซมเรียบร้อยแล้ว";
+                    statusClass = "status-success";
+                    btnStatusText = "🔄 เปลี่ยนเป็นยังไม่ซ่อม";
+                }
+
+                const card = document.createElement("div");
+                card.className = "report-card";
+                card.id = `card-${id}`;
+                
+                card.innerHTML = `
+                    <div class="card-header">
+                        <span class="badge badge-${data.type}">${getEmoji(data.type)} ${data.type}</span>
+                        <span class="vote-count" id="admin-vote-${id}">👍 0 โหวต</span>
+                    </div>
+                    <div class="card-body">
+                        <strong>สถานที่:</strong> ${data.place || 'ไม่ระบุสถานที่'}<br>
+                        <small style="color:#777;">พิกัด: ${data.lat.toFixed(5)}, ${data.lng.toFixed(5)}</small><br>
+                        <div class="status-badge ${statusClass}">${statusText}</div>
+                    </div>
+                    <div class="card-actions">
+                        <button class="btn-view" onclick="focusOnMap(${data.lat}, ${data.lng}, '${id}')">🔎 ดูบนแผนที่</button>
+                        <button class="btn-status" onclick="toggleStatus('${id}', '${currentStatus}')">${btnStatusText}</button>
+                        <button class="btn-delete" onclick="deleteMarker('${id}')">🗑️ ลบ</button>
+                    </div>
+                `;
+                reportListDiv.appendChild(card);
+
+                const opacityValue = (currentStatus === "success") ? 0.4 : 1.0; 
+
+                // 1. วาดวงกลมสีจางๆ รัศมี 20 เมตร รอบจุดรายงาน
+                const circleRadius = 20; // ปรับรัศมีเป็น 20 เมตรตามระยะห่างใหม่
+                const circle = L.circle([data.lat, data.lng], {
+                    color: getCircleColor(data.type),
+                    fillColor: getCircleColor(data.type),
+                    fillOpacity: 0.12, // ความจางของสีพื้นหลังวงกลม
+                    radius: circleRadius,
+                    weight: 1.5, // ความหนาของเส้นขอบวงกลม
+                    dashArray: '4, 4' // เส้นขอบแบบไข่ปลาดูนุ่มนวลขึ้น
+                }).addTo(map);
+                circles[id] = circle;
+
+                // 2. สร้างจุดมาร์กปกติ
+                const marker = L.marker([data.lat, data.lng], {
+                    opacity: opacityValue,
+                    icon: L.divIcon({
+                        html: `<div class="custom-marker">${getEmoji(data.type)}</div>`,
+                        className: "",
+                        iconSize: [40, 40]
+                    })
+                }).addTo(map);
+
+                marker.bindPopup(`
+                    <h3 style="margin:5px 0;">${EventNames[data.type] || "📍 แจ้งเหตุการณ์"}</h3>
+                    <b>สถานะ:</b> ${statusText}<br>
+                    <b>สถานที่:</b><br>${data.place}<br><br>
+                    <b>รัศมีห้ามปักซ้ำ:</b> ${circleRadius} เมตร<br>
+                    <b>พิกัด:</b> ${data.lat.toFixed(6)}, ${data.lng.toFixed(6)}
+                `);
+                
+                markers[id] = marker;
+
+                db.ref(`Votes/${id}`).on("value", (voteSnap) => {
+                    const count = voteSnap.exists() ? Object.keys(voteSnap.val()).length : 0;
+                    const voteElement = document.getElementById(`admin-vote-${id}`);
+                    if (voteElement) { voteElement.innerText = `👍 ${count} โหวต`; }
+                });
+            });
+        });
+    </script>
+</body>
+</html>

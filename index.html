@@ -1,0 +1,177 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ลงทะเบียนและเข้าสู่ระบบ</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            background-color: #f4f6f9;
+        }
+        .login-box {
+            background: white;
+            padding: 4px 30px 30px 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            text-align: center;
+            width: 350px;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            margin-top: 15px;
+            border-radius: 6px;
+            border: none;
+            font-weight: bold;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        #loginBtn {
+            background-color: #4285F4;
+            color: white;
+        }
+        #loginBtn:hover { background-color: #357ae8; }
+        #logoutBtn {
+            background-color: #dc3545;
+            color: white;
+            display: none;
+        }
+        #logoutBtn:hover { background-color: #bd2130; }
+        #userInfo {
+            margin-top: 15px;
+            font-size: 14px;
+            color: #555;
+        }
+        .loading {
+            color: #0284c7;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+<div class="login-box">
+    <h1>Flood Map Login</h1>
+    <div id="userInfo">กำลังตรวจสอบสถานะ...</div>
+    <button id="loginBtn" style="display:none;">🌐 เข้าสู่ระบบด้วย Google</button>
+    <button id="logoutBtn">🚪 ออกจากระบบ</button>
+</div>
+
+<script type="module">
+// เรียกใช้งาน Firebase v12 Core, Auth และ Database แบบ Modular
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js";
+import { 
+    getAuth, 
+    GoogleAuthProvider, 
+    signInWithPopup, 
+    signOut, 
+    onAuthStateChanged 
+} from "https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js";
+import { 
+    getDatabase, 
+    ref, 
+    get, 
+    set 
+} from "https://www.gstatic.com/firebasejs/12.1.0/firebase-database.js";
+
+const firebaseConfig = {
+    apiKey: "AIzaSyBvRKHtV6f5AYwAHqy-C3K2DUx6QJpLEdc",
+    authDomain: "bangkokflood.firebaseapp.com",
+    databaseURL: "https://bangkokflood-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "bangkokflood",
+    storageBucket: "bangkokflood.firebasestorage.app",
+    messagingSenderId: "232896302133",
+    appId: "1:232896302133:web:c1529e7c0b946e1495b57c",
+    measurementId: "G-J4DRPWHX6Y"
+};
+
+// เริ่มต้นเปิดการเชื่อมต่อระบบ
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getDatabase(app); // เรียกใช้ Realtime Database ของเวอร์ชัน v12
+
+const loginBtn = document.getElementById("loginBtn");
+const logoutBtn = document.getElementById("logoutBtn");
+const userInfo = document.getElementById("userInfo");
+
+// 1. ระบบตรวจสอบสิทธิ์เรียลไทม์ และคัดกรอง Role
+onAuthStateChanged(auth, async (user) => {
+    if (user) {
+        userInfo.innerHTML = `<span class="loading">⏳ กำลังตรวจสอบสิทธิ์ของบัญชี...</span>`;
+        loginBtn.style.display = "none";
+        logoutBtn.style.display = "block";
+
+        try {
+            // ดึงข้อมูลพิกัดสิทธิ์ Role ของ UID ปัจจุบันจาก Realtime Database
+            const userRef = ref(db, `Users/${user.uid}`);
+            const snapshot = await get(userRef);
+
+            if (snapshot.exists()) {
+                const userData = snapshot.val();
+                
+                // คัดแยกเส้นทางตาม Role ที่กำหนดไว้ในฐานข้อมูล
+                if (userData.role === "admin") {
+                    console.log("ยินดีต้อนรับผู้ดูแลระบบ");
+                    window.location.href = "admin.html"; // วิ่งไปหน้าแอดมิน
+                } else {
+                    console.log("ยินดีต้อนรับผู้ใช้งานทั่วไป");
+                    window.location.href = "workproject.html"; // วิ่งไปหน้าใช้งานทั่วไป
+                }
+            } else {
+                // กรณีเป็นผู้ใช้ใหม่เปิดซิงเป็นครั้งแรก: ทำการสร้างตารางบันทึกเก็บข้อมูลลงใน DB
+                console.log("พบบัญชีใหม่ ทำการบันทึกสถานะเริ่มต้นลงใน Database");
+                await set(userRef, {
+                    name: user.displayName,
+                    email: user.email,
+                    role: "user", // 👈 กำหนดสิทธิ์เริ่มต้นเป็นผู้ใช้ทั่วไป
+                    createdAt: Date.now()
+                });
+                
+                // บันทึกเสร็จดีดไปหน้าผู้ใช้งานทั่วไปทันที
+                window.location.href = "workproject.html";
+            }
+
+        } catch (error) {
+            console.error("เช็กสิทธิ์ล้มเหลว:", error);
+            userInfo.innerHTML = "เกิดข้อผิดพลาดในการดึงข้อมูลสิทธิ์ผู้ใช้งาน";
+        }
+
+    } else {
+        // หากไม่มีประวัติการล็อกอิน
+        console.log("No user logged in");
+        userInfo.innerHTML = "กรุณาเข้าสู่ระบบด้วยบัญชีของคุณ";
+        loginBtn.style.display = "block";
+        logoutBtn.style.display = "none";
+    }
+});
+
+// 2. ฟังก์ชันเรียกหน้า Popup ล็อกอิน Google
+loginBtn.addEventListener("click", async () => {
+    try {
+        const provider = new GoogleAuthProvider();
+        await signInWithPopup(auth, provider);
+        console.log("ล็อกอินสำเร็จ");
+    } catch(error) {
+        console.error("Login Error:", error);
+        alert("เกิดข้อผิดพลาดในการเข้าสู่ระบบ: " + error.message);
+    }
+});
+
+// 3. ฟังก์ชันออกจากระบบ
+logoutBtn.addEventListener("click", async () => {
+    try {
+        await signOut(auth);
+        console.log("ออกจากระบบสำเร็จ");
+    } catch(error) {
+        console.error("Logout Error:", error);
+    }
+});
+</script>
+</body>
+</html>

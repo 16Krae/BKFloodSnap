@@ -1,0 +1,488 @@
+﻿﻿<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+
+    <title>Flood Map</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+    <style>
+        html, body {
+            margin: 0;
+            height: 100%;
+            font-family: Arial, sans-serif;
+        }
+
+        #map {
+            width: 100%;
+            height: 100%;
+        }
+
+        #panel {
+            position: absolute;
+            z-index: 1000;
+            bottom: 20px;
+            left: 20px;
+            height: 20%;
+            overflow: auto;
+            padding: 20px;
+            border-radius: 30px;
+            background-color: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(5px);
+            box-shadow: 5px 5px 15px rgba(27, 19, 97, 0.2);
+        }
+
+        button, select {
+            padding: 8px 12px;
+            margin: 5px;
+            border-radius: 8px;
+            border: 1px solid #ccc;
+            background: #fff;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #f0f0f0;
+        }
+
+        .info {
+            margin-top: 10px;
+        }
+
+        .custom-marker {
+            font-size: 32px;
+            animation: float 2s ease-in-out infinite;
+        }
+
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-5px); }
+            100% { transform: translateY(0px); }
+        }
+
+        /*สไตล์สำหรับ PopUp UI แจ้งเตือนด้านบน */
+        .toast-container {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-20px);
+            z-index: 9999;
+            background: rgba(0, 0, 0, 0.85);
+            color: #fff;
+            padding: 12px 24px;
+            border-radius: 50px;
+            font-size: 14px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+            opacity: 0;
+            transition: transform 0.3s ease, opacity 0.3s ease;
+            pointer-events: none;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .toast-container.show {
+            transform: translateX(-50%) translateY(0);
+            opacity: 1;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="toast" class="toast-container"></div>
+
+    <div id="map"></div>
+    <div class="wrapper"> 
+        <div id="panel">
+            <button onclick="getMyLocation()">📍 ตำแหน่งของฉัน</button>
+            <button onclick="copyCurrentLocation()">📋 คัดลอกพิกัด</button>
+            <button onclick="logout()">🚪 Logout</button>
+            <div class="info" id="info">ยังไม่มีข้อมูล</div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+    <script>
+        // นำ Public Key ที่ได้จากหน้าแดชบอร์ด EmailJS มาเติมที่นี่
+        emailjs.init({ publicKey: "G8YEGbrlGkqkNp2kq" }); 
+    </script>
+
+    <script>
+        /* -----------------------------
+           FIREBASE CONFIG & GLOBALS
+        ----------------------------- */
+        const Flood = "บริเวณนี้น้ำท่วม!";
+        const Drain = "บริเวณนี้ท่ออุดตัน!";
+        const Car = "บริเวณนี้รถเสีย!";
+        const HouseDamage = "บ้านได้รับความเสียหายหลังจากกระแสน้ำลด";
+
+        let selectedLat = 0;
+        let selectedLng = 0;
+        let isCooldown = false; 
+
+        const EventNames = {
+            Flood: "🚨 บริเวณนี้น้ำท่วม!",
+            Drain: "🕳️ บริเวณนี้ท่ออุดตัน!",
+            Car: "🚗 บริเวณนี้รถเสีย!",
+            HouseDamage: "🏡 บ้านได้รับความเสียหายหลังจากกระแสน้ำลด" 
+        };
+        
+        const firebaseConfig = {
+            apiKey: "AIzaSyBvRKHtV6f5AYwAHqy-C3K2DUx6QJpLEdc",
+            authDomain: "bangkokflood.firebaseapp.com",
+            databaseURL: "https://bangkokflood-default-rtdb.asia-southeast1.firebasedatabase.app/",
+            projectId: "bangkokflood",
+            storageBucket: "bangkokflood.firebasestorage.app",
+            messagingSenderId: "232896302133",
+            appId: "1:232896302133:web:c1529e7c0b946e1495b57c"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const auth = firebase.auth();
+        const db = firebase.database();
+
+        auth.onAuthStateChanged(user => {
+            if (!user) {
+                window.location.href = "index.html";
+            }
+        });
+
+        /* -----------------------------
+           CUSTOM TOAST UI
+        ----------------------------- */
+        function showToast(message) {
+            const toast = document.getElementById("toast");
+            toast.innerText = message;
+            toast.classList.add("show");
+            
+            setTimeout(() => {
+                toast.classList.remove("show");
+            }, 3000);
+        }
+
+        /* -----------------------------
+           MAP & GPS
+        ----------------------------- */
+        const map = L.map('map').setView([13.7563, 100.5018], 13);
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19
+        }).addTo(map);
+
+        let myMarker = null;
+        let currentLat = 0;
+        let currentLng = 0;
+
+        function getMyLocation() {
+            navigator.geolocation.getCurrentPosition(
+                async (pos) => {
+                    currentLat = pos.coords.latitude;
+                    currentLng = pos.coords.longitude;
+
+                    map.setView([currentLat, currentLng], 18);
+
+                    if (myMarker) { map.removeLayer(myMarker); }
+
+                    myMarker = L.marker([currentLat, currentLng]).addTo(map);
+
+                    const location = await reverseGeocode(currentLat, currentLng);
+                    showLocationInfo(currentLat, currentLng, location);
+                },
+                () => { showToast("❌ ไม่สามารถเข้าถึง GPS"); },
+                { enableHighAccuracy: true }
+            );
+        }
+
+        function copyCurrentLocation() {
+            navigator.clipboard.writeText(currentLat + "," + currentLng);
+            showToast("📋 คัดลอกพิกัดลงคลิปบอร์ดแล้ว");
+        }
+
+        async function logout() {
+            try {
+                await auth.signOut();
+                window.location.href = "index.html";
+            } catch(error) {
+                console.error(error);
+            }
+            showToast("🚪 ออกจากระบบแล้ว");
+        }
+
+        /* -----------------------------
+           ฟังก์ชันคำนวณระยะห่าง (Haversine Formula)
+        ----------------------------- */
+        function getDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371000; 
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLon/2) * Math.sin(dLon/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c; 
+        }
+
+        /* -----------------------------
+           MARK EVENT (สร้างจุด + เช็กสถานะแบน + ส่งอีเมล)
+        ----------------------------- */
+        const MIN_DISTANCE_METERS = 20;
+
+        async function Mark() {
+            const user = auth.currentUser;
+            if (!user) {
+                showToast("🔒 กรุณาเข้าสู่ระบบก่อนทำรายการ");
+                return;
+            }
+
+            // --- 1. ระบบบล็อกสิทธิ์การเข้าถึง (เช็ก Role: ban) ---
+            try {
+                const userSnap = await db.ref(`Users/${user.uid}`).get();
+                if (userSnap.exists()) {
+                    const userData = userSnap.val();
+                    if (userData.role === "ban") {
+                        showToast("🚫 บัญชีของคุณถูกระงับสิทธิ์ (Ban) ไม่สามารถส่งรายงานได้");
+                        map.closePopup();
+                        return;
+                    }
+                }
+            } catch (error) {
+                console.error("Error checking user role:", error);
+            }
+
+            if (isCooldown) {
+                showToast("⏳ กรุณารอ 5 วินาทีก่อนรายงานครั้งถัดไป");
+                return;
+            }
+
+            const type = document.getElementById("popupEventType").value;
+
+            // ตรวจสอบระยะพิกัดห้ามปักใกล้กันเกิน 20 เมตร
+            for (let id in rawMarkersData) {
+                let existingPoint = rawMarkersData[id];
+                let dist = getDistance(selectedLat, selectedLng, existingPoint.lat, existingPoint.lng);
+                if (dist < MIN_DISTANCE_METERS) {
+                    showToast(`⚠️ ไม่สามารถปักหมุดได้ เนื่องจากอยู่ใกล้จุดอื่นเกินไป (${Math.round(dist)} ม.)`);
+                    return;
+                }
+            }
+
+            isCooldown = true;
+            setTimeout(() => { isCooldown = false; }, 5000);
+
+            const location = await reverseGeocode(selectedLat, selectedLng);
+            const place = location?.display_name || "ไม่ทราบชื่อสถานที่";
+
+            // บันทึกลง Firebase Database
+            db.ref("Markers").push({
+                lat: selectedLat,
+                lng: selectedLng,
+                type: type,
+                place: place,
+                status: "pending", 
+                reporterUid: user.uid, // เก็บ UID คนแจ้งไว้ตรวจสอบภายหลังได้
+                timestamp: Date.now()
+            }).then(() => {
+                showToast("✅ บันทึกจุดรายงานเรียบร้อยแล้ว");
+                
+                // --- 2. เรียกใช้ฟังก์ชันส่งอีเมลแจ้งเตือนภัย ---
+                sendEmailNotification(type, place, selectedLat, selectedLng);
+            }).catch((err) => {
+                showToast("❌ เกิดข้อผิดพลาดในการบันทึกข้อมูล");
+                console.error(err);
+            });
+
+            map.closePopup();
+        }
+
+        /* -----------------------------
+           ฟังก์ชันสำหรับเรียกส่งอีเมลผ่าน EmailJS
+        ----------------------------- */
+        function sendEmailNotification(type, place, lat, lng) {
+            const templateParams = {
+                type: EventNames[type] || type,
+                place: place,
+                lat: lat.toFixed(6),
+                lng: lng.toFixed(6)
+            };
+
+            // นำ Service ID และ Template ID จาก EmailJS มากรอกแทนที่ตรงนี้
+            emailjs.send("service_qr1km0q", "template_ml6g7bi", templateParams)
+                .then(() => {
+                    console.log("✉️ ส่งอีเมลแจ้งเตือนสำเร็จแล้ว!");
+                }, (error) => {
+                    console.error("✉️❌ ส่งอีเมลล้มเหลว:", error);
+                });
+        }
+
+        /* -----------------------------
+           REVERSE GEOCODE & INFO
+        ----------------------------- */
+        async function reverseGeocode(lat, lng) {
+            try {
+                const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
+                return await response.json();
+            } catch {
+                return null;
+            }
+        }
+
+        function showLocationInfo(lat, lng, data) {
+            document.getElementById("info").innerHTML = `
+                <b>Latitude:</b> ${lat}<br>
+                <b>Longitude:</b> ${lng}<br><br>
+                <b>สถานที่:</b><br>${data?.display_name || "-"}
+            `;
+        }
+
+        /* -----------------------------
+           VOTE SYSTEM
+        ----------------------------- */
+        async function likeMarker(markerId) {
+            const user = auth.currentUser;
+            if (!user) {
+                showToast("🔒 กรุณารอสักครู่หรือเข้าสู่ระบบ");
+                return;
+            }
+
+            const uid = user.uid;
+            const voteRef = db.ref(`Votes/${markerId}/${uid}`);
+            const snap = await voteRef.get();
+
+            if (snap.exists()) {
+                showToast("👍 คุณเคยโหวตจุดนี้ไปแล้ว");
+                return;
+            }
+
+            await voteRef.set(true);
+            showToast("🗳️ ขอบคุณสำหรับการโหวต");
+        }
+
+        async function getVoteCount(markerId) {
+            const snap = await db.ref(`Votes/${markerId}`).get();
+            if (!snap.exists()) return 0;
+            return Object.keys(snap.val()).length;
+        }
+
+        function getEmoji(type) {
+            switch (type) {
+                case "Flood": return "🚨";
+                case "Drain": return "🕳️";
+                case "Car": return "🚗";
+                case "HouseDamage": return "🏡"; 
+                default: return "📍";
+            }
+        }
+
+        function getCircleColor(type) {
+            switch (type) {
+                case "Flood": return "#dc3545";
+                case "Drain": return "#fd7e14";
+                case "Car": return "#0d6efd";
+                case "HouseDamage": return "#6f42c1";
+                default: return "#1b1361";
+            }
+        }
+
+        /* -----------------------------
+           CLICK TO OPEN POPUP
+        ----------------------------- */
+        map.on("click", function (e) {
+            selectedLat = e.latlng.lat;
+            selectedLng = e.latlng.lng;
+
+            L.popup()
+                .setLatLng([selectedLat, selectedLng])
+                .setContent(`
+                    <h3 style="margin:5px 0;">เลือกประเภทเหตุการณ์</h3>
+                    <select id="popupEventType" style="width:100%;">
+                        <option value="Flood">🚨 บริเวณนี้น้ำท่วม!</option>
+                        <option value="Drain">🕳️ บริเวณนี้ท่ออุดตัน!</option>
+                        <option value="Car">🚗 บริเวณนี้รถเสีย!</option>
+                        <option value="HouseDamage">🏡 บ้านได้รับความเสียหายหลังจากน้ำลด</option>
+                    </select>
+                    <br><br>
+                    <button onclick="Mark()" style="width:100%; background:#28a745; color:#fff; border:none;">มาร์กจุดนี้</button>
+                `)
+                .openOn(map);
+        });
+
+        /* -----------------------------
+           REALTIME LOAD MARKERS & CIRCLES
+        ----------------------------- */
+        const markers = {}; 
+        const circles = {}; 
+        const rawMarkersData = {}; 
+
+        db.ref("Markers").on("child_added", async (snapshot) => {
+            const id = snapshot.key;
+            const data = snapshot.val();
+            
+            rawMarkersData[id] = data; 
+            
+            const voteCount = await getVoteCount(id);
+
+            if (markers[id]) return;
+
+            const circle = L.circle([data.lat, data.lng], {
+                color: getCircleColor(data.type),
+                fillColor: getCircleColor(data.type),
+                fillOpacity: 0.12,  
+                radius: MIN_DISTANCE_METERS, 
+                weight: 1.5,        
+                dashArray: '4, 4'   
+            }).addTo(map);
+            circles[id] = circle;
+
+            const marker = L.marker(
+                [data.lat, data.lng],
+                {
+                    icon: L.divIcon({
+                        html: `<div class="custom-marker">${getEmoji(data.type)}</div>`,
+                        className: "",
+                        iconSize: [40,40]
+                    })
+                }
+            ).addTo(map);
+
+            marker.bindPopup(`
+                <h3>${EventNames[data.type] || "📍 แจ้งเหตุการณ์"}</h3>
+                <b>สถานที่:</b><br>${data.place}<br><br>
+                <b>รัศมีเซนเซอร์:</b> ${MIN_DISTANCE_METERS} เมตร<br><br>
+                👍 <span id="vote-${id}">${voteCount}</span> คนเห็นว่าควรแก้ไข<br><br>
+                <button onclick="likeMarker('${id}')">👍 โหวต</button><br><br>
+                <b>พิกัด:</b><br>${data.lat.toFixed(6)}, ${data.lng.toFixed(6)}<br><br>
+                <button onclick="navigator.clipboard.writeText('${data.lat},${data.lng}'); showToast('📋 คัดลอกพิกัดแล้ว');">คัดลอกพิกัด</button>
+            `);
+
+            markers[id] = marker;
+
+            db.ref(`Votes/${id}`).on("value", (snap) => {
+                const count = snap.exists() ? Object.keys(snap.val()).length : 0;
+                const element = document.getElementById(`vote-${id}`);
+                if (element) { element.innerText = count; }
+            });
+        });
+
+        db.ref("Markers").on("child_removed", (snapshot) => {
+            const id = snapshot.key;
+            if (markers[id]) { map.removeLayer(markers[id]); delete markers[id]; }
+            if (circles[id]) { map.removeLayer(circles[id]); delete circles[id]; }
+            if (rawMarkersData[id]) { delete rawMarkersData[id]; }
+        });
+
+        /* -----------------------------
+           AUTO START GPS
+        ----------------------------- */
+        getMyLocation();
+
+    </script>
+</body>
+</html>
